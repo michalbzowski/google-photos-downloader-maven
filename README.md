@@ -34,9 +34,11 @@ ręcznie i zapamiętasz sesję w lokalnym profilu przeglądarki:
 ./mvnw -q exec:java -Dexec.args="downloads --headless=false"
 ```
 
-   Jeśli Google poprosi o 2FA/CAPTCHĘ — program zatrzyma się z kodem `2` i jasną
-   instrukcją; przejdź te kroki ręcznie w otwartym oknie i uruchom znów. Sesja
-   zostaje w `chrome-profile/`.
+   Jeśli Google poprosi o drugi czynnik (SMS / kod z aplikacji), program po prostu
+   zaczeka, dopóki dokończysz na telefonie — limit: `login.twoFactorTimeoutSeconds`
+   (domyślnie 240 s). Przy CAPTCHĘ („zbyt wiele prób”) zatrzyma się z kodem `2`
+   i jasną instrukcją; wtedy otwórz okno, dokończ raz ręcznie i odpal znów.
+   Sesja zostaje w `chrome-profile/`.
 
 3. Kolejne uruchomienia (nawet headless) nie potrzebują już hasła — sesja żyje
    kilka tygodni, więc program loguje się sam dopiero gdy ona wygaśnie.
@@ -73,6 +75,7 @@ Pomoc: `./mvnw -q exec:java -Dexec.args="--help"`.
 | `browser.userAgent` | własny user-agent (pusty = rozsądny domyślny UA Chrome) | UA desktopu |
 | `downloads.path` | katalog pobierania (alternatywa dla argumentu pozycyjnego; jeśli podany jest argument, wygrywa on) | `""` |
 | `google.email` / `google.appPassword` | dane do logowania (aplikacyjne hasło Google, 16 znaków) | — |
+| `login.twoFactorTimeoutSeconds` | jak długo czekać na drugi czynnik logowania (2FA), s | `240` |
 | `photoprism.baseUrl` / `username` / `password` | PhotoPrism; obowiązkowe tryb `--archive` | — |
 | `n8n.webhookUrl` | opcjonalny webhook per zdjęcie (multipart: photo, source, timestamp); puste = wyłączony | `""` |
 | `timeouts.actionWaitSeconds` | oczekiwanie na efekty akcji UI | `20` |
@@ -93,6 +96,8 @@ Pomoc: `./mvnw -q exec:java -Dexec.args="--help"`.
 - **Ograniczone odzyskiwanie** — po upadku kontekstu (np. „strona błędu”) program
   wraca do biblioteki i odblokowuje widok zdjęcia, ale max `3` razy w całym przebiegu.
 - **Znaki UI PL + EN** — selektory obsługują oba języki interfejsu Google.
+- **Sesja to adres URL, nie zgadywanie po stronie** — `accounts.google.com` = wymaga logowania, `photos.google.com/library` = aktywna; marketingowa strona `/about` i widok gościa NIE są raportowane jako „sesja aktywna”.
+- **Oczekiwanie na drugi czynnik (2FA)** — po wpisie hasła program czeka do `login.twoFactorTimeoutSeconds`, aż dokończysz weryfikację telefonem; wygaśnięcie limitu → kod `2` z instrukcją.
 - **PhotoPrism: realne JSON** (Gson) zamiast regexów; niewyjaśniony błąd API →
   zdjęcie jest **pomijane, nie usuwane**; 5 nieudanych sprawdzeń z rzędu → stop.
 - **Token sesji PhotoPrism buforowany i odświeżany po HTTP 401.**

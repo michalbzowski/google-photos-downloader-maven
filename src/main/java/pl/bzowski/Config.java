@@ -46,6 +46,10 @@ public final class Config {
         public String path;
     }
 
+    public static final class Login {
+        public Integer twoFactorTimeoutSeconds;
+    }
+
     public static final class Timeouts {
         public Integer actionWaitSeconds;
         public Integer downloadStartSeconds;
@@ -65,6 +69,7 @@ public final class Config {
     private Downloads downloads;
     private Timeouts timeouts;
     private Limits limits;
+    private Login login;
 
     private Config() {
     }
@@ -174,6 +179,11 @@ public final class Config {
 
     public long downloadMaxSeconds() {
         return pick(timeoutOf(timeouts == null ? null : timeouts.downloadMaxSeconds), 1800L, 86400L);
+    }
+
+    /** Czekanie na drugi czynnik logowania (2FA): domyślnie 240 s, maks 3600 s. */
+    public long twoFactorTimeoutSeconds() {
+        return pick(timeoutOf(login == null ? null : login.twoFactorTimeoutSeconds), 240L, 3600L);
     }
 
     public long maxPhotosPerRun() {

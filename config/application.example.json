@@ -27,5 +27,8 @@
   },
   "limits": {
     "maxPhotosPerRun": 10000
+  },
+  "login": {
+    "twoFactorTimeoutSeconds": 240
   }
 }
