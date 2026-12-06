@@ -1,0 +1,31 @@
+{
+  "browser": {
+    "headless": false,
+    "binaryPath": "",
+    "userDataDir": "./chrome-profile",
+    "userAgent": ""
+  },
+  "downloads": {
+    "path": ""
+  },
+  "google": {
+    "email": "",
+    "appPassword": ""
+  },
+  "photoprism": {
+    "baseUrl": "https://twoj-fotoprism.pl",
+    "username": "",
+    "password": ""
+  },
+  "n8n": {
+    "webhookUrl": ""
+  },
+  "timeouts": {
+    "actionWaitSeconds": 20,
+    "downloadStartSeconds": 60,
+    "downloadMaxSeconds": 1800
+  },
+  "limits": {
+    "maxPhotosPerRun": 10000
+  }
+}

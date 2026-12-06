@@ -36,3 +36,16 @@ build/
 
 ### Mac OS ###
 .DS_Store
+### Konfiguracja lokalna (sekrety — NIGDY nie commituj) ###
+config/*.json
+!config/application.example.json
+
+### Profil Chromia — sesja (logowanie przetrwa restarty) ###
+chrome-profile/
+
+### Katalogi pobierania tworzone lokalnie ###
+downloads/
+google-photos-downloads/
+
+# artefakt Maven Shade
+/dependency-reduced-pom.xml
