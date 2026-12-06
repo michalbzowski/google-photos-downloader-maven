@@ -34,11 +34,7 @@ public final class DownloadWaiter {
         if (dir == null) {
             throw new DownloadFailureException("Brak ścieżki do katalogu pobierania.");
         }
-        try {
-            Files.createDirectories(dir);
-        } catch (Exception e) {
-            throw new DownloadFailureException("Nie da się utworzyć katalogu " + dir + ": " + e.getMessage(), e);
-        }
+        ensureDirectory(dir);
 
         Set<String> before = listing(dir); // stan katalogu PRZED akcją pobierania
         String activeCrdownload = null; // ścieżka absolutna do nowego pliku .crdownload
@@ -134,5 +130,26 @@ public final class DownloadWaiter {
 
     private static long toNanos(Duration d) {
         return d.toMillis() * 1_000_000L;
+    }
+    /** Katalog musi istnieć jako KATALOG: nie ma → tworzymy; jest katalog → pomijamy;
+     *  jest plik → czytelny błąd (mkdir na pliku pada "Operation not supported" i myli diagnostykę). */
+    private static void ensureDirectory(Path dir) {
+        try {
+            if (Files.exists(dir)) {
+                if (!Files.isDirectory(dir)) {
+                    long size = 0;
+                    try { size = Files.size(dir); } catch (Exception ignore) { }
+                    throw new DownloadFailureException("Katalog pobierania '" + dir
+                            + "' jest PLIKIEM, nie katalogiem (rozmiar: " + (size / 1_000_000) + " MB)"
+                            + " — usuń ten plik albo zmień ścieżkę w configu");
+                }
+                return;
+            }
+            Files.createDirectories(dir);
+        } catch (DownloadFailureException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new DownloadFailureException("Nie da się utworzyć/otworzyć katalogu '" + dir + "': " + e.getMessage(), e);
+        }
     }
 }

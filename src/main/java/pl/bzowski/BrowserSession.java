@@ -47,11 +47,7 @@ public final class BrowserSession implements AutoCloseable {
         options.addArguments("--user-agent=" + cfg.userAgent());
 
         Path profileDir = Path.of(cfg.userDataDir()).toAbsolutePath().normalize();
-        try {
-            Files.createDirectories(profileDir);
-        } catch (Exception e) {
-            throw new ConfigException("Nie da się utworzyć katalogu profilu " + profileDir + ": " + e.getMessage(), e);
-        }
+        ensureDirectory(profileDir, "katalog profilu");
         options.addArguments("--user-data-dir=" + profileDir.toString());
 
         // Katalog pobierania — w trybie --archive może być pusty (Chrome dostanie tymczasowy).
@@ -64,11 +60,7 @@ public final class BrowserSession implements AutoCloseable {
                 throw new ConfigException("Nie da się utworzyć katalogu tymczasowego dla pobierania", e);
             }
         } else {
-            try {
-                Files.createDirectories(dlDir);
-            } catch (Exception e) {
-                throw new ConfigException("Nie da się utworzyć katalogu pobierania " + dlDir + ": " + e.getMessage(), e);
-            }
+            ensureDirectory(Path.of(dlDir.toAbsolutePath().normalize().toString()), "katalog pobierania");
         }
         prefs.put("download.default_directory", dlDir.toString());
         options.setExperimentalOption("prefs", prefs);
@@ -101,6 +93,28 @@ public final class BrowserSession implements AutoCloseable {
             driver.quit();
         } catch (Exception e) {
             Log.warn("Błąd przy zamykaniu przeglądarki: " + e.getMessage());
+        }
+    }
+    /** Katalog musi istnieć jako KATALOG: nie ma → tworzymy; jest katalog → pomijamy;
+     *  jest plik → czytelny błąd z rozmiarem, bo dalej nie pójdziemy (mkdir pada ENOTUP/EEXIST). */
+    static void ensureDirectory(Path dir, String what) {
+        try {
+            if (Files.exists(dir)) {
+                if (!Files.isDirectory(dir)) {
+                    long size;
+                    try { size = Files.size(dir); } catch (Exception ex) { size = -1; }
+                    throw new ConfigException(what + " '" + dir
+                            + "' jest PLIKIEM, nie katalogiem"
+                            + (size >= 0 ? " (rozmiar: " + (size / 1_000_000) + " MB)" : "")
+                            + " — usuń ten plik albo zmień ścieżkę w configu");
+                }
+                return;
+            }
+            Files.createDirectories(dir);
+        } catch (ConfigException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ConfigException(what + " '" + dir + "': " + e.getMessage(), e);
         }
     }
 }
