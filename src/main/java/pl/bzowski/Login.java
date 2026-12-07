@@ -20,7 +20,7 @@ import java.time.Duration;
  *    stron marketingowych i pustych bibliotek dawno już nie mylę z „sesja aktywna";
  *  - gdy nie ma sesji: formularz e-mail → hasło (dane TYLKO z lokalnej konfiguracji),
  *    przejścia Enterem — bez polowania na id przycisków między wersjami UI Google;
- *  - drugi czynnik logowania (SMS / aplikacja) → program CZEKA (domyślnie 180 s,
+ *  - drugi czynnik logowania (SMS / aplikacja) → program CZEKA (domyślnie 240 s,
  *    konfigurowalne login.twoFactorTimeoutSeconds) i podpowiada co robić; człowieka
  *    zastępuje tylko po sukcesie (URL wskazuje bibliotekę);
  *  - CAPTCHA / „zbyt wiele prób" / konto w innym serwisie → czyste zatrzymanie
@@ -57,7 +57,16 @@ public final class Login {
         Log.inf("Otwieram Google Photos…");
         driver.get("https://photos.google.com/");
         // Redirekcje rozstrzygają się na poziomie HTTP — po driver.get URL jest ostateczny.
-        State st = stateOf(driver.getCurrentUrl());
+        State st = stateOf(driver, driver.getCurrentUrl());
+
+        if (st == State.UNKNOWN) {
+            // Host photos, ale widok się jeszcze nie rozpoznał — daję mu 15 s (stare UI ładuje wolno).
+            long until = System.currentTimeMillis() + 15000L;
+            while (!confirmLibrary(driver) && System.currentTimeMillis() < until) {
+                sleep(1000);
+            }
+            st = stateOf(driver, driver.getCurrentUrl());
+        }
 
         if (st == State.SIGNED_IN) {
             if (confirmLibrary(driver)) {
@@ -95,7 +104,14 @@ public final class Login {
 
     private static void loginSequence(WebDriver driver, String email, String password) {
         // Przechodzę do wejścia flow — Google przekieruje na identifier (V3 albo klasyczny).
-        State st = stateOf(driver.getCurrentUrl());
+        State st = stateOf(driver, driver.getCurrentUrl());
+        if (st == State.UNKNOWN) {
+            long until = System.currentTimeMillis() + 15000L;
+            while (!confirmLibrary(driver) && System.currentTimeMillis() < until) {
+                sleep(1000);
+            }
+            st = stateOf(driver, driver.getCurrentUrl());
+        }
         if (st != State.SIGNIN_FLOW) {
             Log.inf("Przechodzę na stronę logowania…");
             driver.get("https://photos.google.com/login");
@@ -148,7 +164,8 @@ public final class Login {
         long deadline = System.currentTimeMillis() + timeoutMs;
         boolean hinted2fa = false;
         while (System.currentTimeMillis() < deadline) {
-            State st = stateOf(driver.getCurrentUrl());
+            State st = stateOf(driver, driver.getCurrentUrl());
+            // UNKNOWN = host photos, biblioteka się ładuje — pętla po prostu czeka.
             if (st == State.SIGNED_IN) {
                 if (confirmLibrary(driver)) {
                     checkAccountMatchesConfig(driver, cfg);
@@ -170,7 +187,7 @@ public final class Login {
             sleep(2000);
         }
         // po deadline — ostatnia próba rozstrzygnięcia
-        if (stateOf(driver.getCurrentUrl()) == State.SIGNED_IN && confirmLibrary(driver)) {
+        if (stateOf(driver, driver.getCurrentUrl()) == State.SIGNED_IN) {
             checkAccountMatchesConfig(driver, cfg);
             Log.inf("Zalogowano pomyślnie — biblioteka gotowa.");
             return;
@@ -225,8 +242,8 @@ public final class Login {
         }
     }
 
-    /** Klasyfikacja biezacego adresu. */
-    private static State stateOf(String url) {
+    /** Klasyfikacja biezacego adresu + potwierdzona tresc (stare i nowe UI). */
+    private static State stateOf(WebDriver driver, String url) {
         String u = url == null ? "" : url.toLowerCase(Locale.ROOT);
         if (u.contains("accounts.google")) {
             return State.SIGNIN_FLOW;
@@ -234,29 +251,43 @@ public final class Login {
         if (u.contains("/signin/") || u.contains("/a/identifier")) {
             return State.SIGNIN_FLOW;
         }
-        if (u.contains("photos.google.com/library")
-                || u.contains("/album/") || u.contains("/s/")) {
-            return State.SIGNED_IN;
-        }
         if (u.contains("myaccount.google") || u.contains("support.google")
-                || u.contains("about") || u.contains("maps")) {
+                || u.contains("/about") || u.contains("maps")) {
             return State.GUEST_PAGE;
         }
-        if (u.contains("photos.google")) {
+        if (u.contains("photos.google.com/login")) {
             return State.SIGNIN_FLOW;
+        }
+        // Host photos oznacza, ze Google nas puściło — zalogowany to widok
+        // biblioteki (root, /library, albumy). Jesli widoku nie rozpoznałem,
+        // stronie daję chwilę (UNKNOWN), NIE wchodzę od razu w flow logowania.
+        if (u.contains("photos.google")) {
+            return confirmLibrary(driver) ? State.SIGNED_IN : State.UNKNOWN;
         }
         return State.GUEST_PAGE;
     }
 
-    /** Czy strona to faktycznie biblioteke zdjec (tekst PL lub EN). */
+    /** Czy strona to faktycznie biblioteke zdjec — tytul PL/EN albo pole wyszukiwania w nagłówku. */
     private static boolean confirmLibrary(WebDriver driver) {
         try {
             String t = driver.getTitle().toUpperCase(Locale.ROOT);
-            if (t.contains("BIBLIOTEKA") || t.contains("LIBRARY")) {
+            if (t.contains("BIBLIOTEKA") || t.contains("LIBRARY")
+                    || t.contains("GOOGLE ZDJĘCIA") || t.contains("GOOGLE PHOTOS")) {
                 return true;
             }
         } catch (Exception e) {
-            // dalej nic
+            // tytulu nie da się odczytać — dalej po DOM
+        }
+        try {
+            // Nagłówek biblioteki ma pole „Szukaj w Google Zdjęciach” — obecne w obu wersjach UI.
+            if (!driver.findElements(By.cssSelector(
+                    "input[autocomplete='search'], input[type='search'], input[name='q'],"
+                            + " [role='searchbox'], input[aria-label*='Szukaj'], input[aria-label*='Search']"))
+                    .isEmpty()) {
+                return true;
+            }
+        } catch (Exception ignored) {
+            // DOM w stanie przejściowym
         }
         return false;
     }
@@ -343,7 +374,6 @@ public final class Login {
     }
 
     private static void sleep(long ms) {
-        Log.inf("Czeka (ms): " + ms);
         try {
             Thread.sleep(ms);
         } catch (Exception e) {

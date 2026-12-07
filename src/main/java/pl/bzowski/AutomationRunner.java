@@ -11,6 +11,9 @@ import org.openqa.selenium.support.ui.WebDriverWait;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.time.Duration;
 
 /**
@@ -30,6 +33,7 @@ public final class AutomationRunner {
             "[aria-label='Wyświetl następne zdjęcie'], [aria-label='Display next photo'], "
                     + "[aria-label='Następne zdjęcie'], [aria-label='Next photo']");
     private static final By PHOTO_GRID_ITEM = By.cssSelector("a[href*='/photo/']");
+    private static final By GRID_ITEMS = By.cssSelector("a[href*='/photo/'], a[href*='/album/photo/']");
     private static final By FILENAME_LABEL = By.cssSelector(
             "[aria-label^='Nazwa pliku'], [aria-label^='File name']");
     private static final By INFO_TRIGGER = By.cssSelector(
@@ -235,7 +239,7 @@ public final class AutomationRunner {
                 + "(" + viewRecoveriesUsed + "/" + MAX_VIEW_RECOVERIES + ")");
 
         try {
-            driver.get("https://photos.google.com/library");
+            driver.get("https://photos.google.com/"); // root — na starym UI /library potrafi dać 404
             openFirstPhoto();
             Log.inf("Widok zdjęcia odzyskany.");
         } catch (Exception first) {
@@ -245,7 +249,7 @@ public final class AutomationRunner {
                 Log.inf("Widok zdjęcia odzyskany (druga próba).");
                 return;
             } catch (Exception second) {
-                if (emptyLibraryVisible()) {
+                if (libraryTrulyEmpty()) {
                     throw new EndOfList();
                 }
                 throw new StuckException(
@@ -255,17 +259,102 @@ public final class AutomationRunner {
     }
 
     private void openFirstPhoto() {
-        WebElement first = new WebDriverWait(driver, Duration.ofSeconds(25))
-                .until(ExpectedConditions.elementToBeClickable(PHOTO_GRID_ITEM));
-        first.click();
+        // Czekam na jakąkolwiek kafelek siatki — nowy UI (linki) albo stary (duże img).
+        new WebDriverWait(driver, Duration.ofSeconds(25)).until(d -> !tiles(d).isEmpty());
+        List<WebElement> t = tiles(driver);
+        // Biblioteka sortuje najpierw najnowsze — ostatni kafelek to najstarsze zdjęcie.
+        WebElement target = t.get(t.size() - 1);
+        ((JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView({block:'center'});", target);
+        clickGently(target);
         new WebDriverWait(driver, Duration.ofSeconds(20))
                 .until(ExpectedConditions.presenceOfElementLocated(FILENAME_LABEL));
     }
 
-    private boolean emptyLibraryVisible() {
+    /** Kandydaci na kafelki: linki nowego UI, a w ich braku duże wizerunki. */
+    private List<WebElement> tiles(WebDriver d) {
+        try {
+            List<WebElement> links = d.findElements(GRID_ITEMS);
+            if (!links.isEmpty()) {
+                return links;
+            }
+        } catch (Exception ignored) {
+            // linków nie ma — spróbuję po wizerunkach
+        }
+        List<WebElement> big = new ArrayList<>();
+        try {
+            for (WebElement i : d.findElements(By.cssSelector("img"))) {
+                try {
+                    if (i.isDisplayed() && i.getSize().getWidth() >= 120 && i.getSize().getHeight() >= 120) {
+                        big.add(i);
+                    }
+                } catch (Exception ignored) {
+                    // element zniknął — pomijam
+                }
+            }
+        } catch (Exception ignored) {
+            // strona się przerysowuje
+        }
+        return big;
+    }
+
+    /** Klik zaufany: normalny, a przy nakładce — przez JS. */
+    private void clickGently(WebElement el) {
+        try {
+            el.click();
+            return;
+        } catch (Exception ignored) {
+            // coś blokuje realny klik
+        }
+        ((JavascriptExecutor) driver).executeScript("arguments[0].click();", el);
+    }
+
+    /**
+     * Przywraca fokus na aktualne zdjęcie: realny klik w środek widoku (w viewerze
+     * trafia na duży wizerunek). Po pobraniu Chrome potrafi zabrać fokus — bez tego
+     * skróty klawiszowe (shift+a) wykonują się w próżnię.
+     */
+    private void refocusOnPhoto() {
+        try {
+            @SuppressWarnings("unchecked")
+            Map<?, ?> p = (Map<?, ?>) ((JavascriptExecutor) driver).executeScript(
+                    "return {x: Math.round(window.innerWidth/2), y: Math.round(window.innerHeight/2)};");
+            int x = Integer.parseInt(String.valueOf(p.get("x")));
+            int y = Integer.parseInt(String.valueOf(p.get("y")));
+            Object elObj = ((JavascriptExecutor) driver).executeScript(
+                    "var e = document.elementFromPoint(arguments[0], arguments[1]);"
+                            + " if (e && typeof e.focus === 'function') { try { e.focus(); } catch (ignored) {} }"
+                            + " return e;", x, y);
+            if (elObj instanceof WebElement el) {
+                clickGently(el);
+                return;
+            }
+        } catch (Exception ignored) {
+            // środek niedostępny — fallback poniżej
+        }
+        try {
+            List<WebElement> big = tiles(driver);
+            if (!big.isEmpty()) {
+                clickGently(big.get(big.size() - 1));
+                return;
+            }
+        } catch (Exception ignored) {
+            // nic
+        }
+        Log.warn("Nie udało się przywrócić fokusu na zdjęciu — skróty klawiszowe mogą nie zadziałać");
+    }
+
+    private boolean libraryTrulyEmpty() {
+        // Tylko przy pełnym dowodzie: host photos + NUL kafelków + jawnie napisane.
+        String url = driver.getCurrentUrl() == null ? "" : driver.getCurrentUrl().toLowerCase();
+        if (!url.contains("photos.google")) {
+            return false;
+        }
+        if (!tiles(driver).isEmpty()) {
+            return false;
+        }
         try {
             new WebDriverWait(driver, Duration.ofSeconds(5)).until(ExpectedConditions.presenceOfElementLocated(
-                    By.xpath("//*[contains(text(),'Brak zdjęć') or contains(text(),'No photos') or contains(text(),'empty')]")));
+                    By.xpath("//*[contains(text(),'Brak zdjęć') or contains(text(),'No photos')]")));
             Log.inf("Biblioteka jest pusta — wszystkie zdjęcia przetworzone.");
             return true;
         } catch (Exception e) {
@@ -281,6 +370,7 @@ public final class AutomationRunner {
 
     private void processDownload(String name) {
         Log.inf("Pobieram: [" + name + "] (shift+d)");
+        refocusOnPhoto(); // skróty działają tylko, gdy fokus jest na zdjęciu
         new Actions(driver).keyDown(Keys.SHIFT).sendKeys("d").perform();
 
         File photo;
@@ -303,11 +393,16 @@ public final class AutomationRunner {
 
     /** Shift+A + weryfikacja — archiwizacja liczy się tylko, jeśli przeszedłem na kolejne zdjęcie. */
     private void archivePhoto(String name) {
-        new Actions(driver).keyDown(Keys.SHIFT).sendKeys("a").perform();
-        if (waitNameChange(name, Duration.ofSeconds(cfg.actionWaitSeconds()))) {
-            return;
+        for (int t = 1; t <= 2; t++) {
+            // Po pobraniu przeglądarka traci fokus na zdjęciu — bez refokusu shift+a pada w próżnię.
+            refocusOnPhoto();
+            new Actions(driver).keyDown(Keys.SHIFT).sendKeys("a").perform();
+            if (waitNameChange(name, Duration.ofSeconds(cfg.actionWaitSeconds()))) {
+                return;
+            }
+            Log.warn("Po shift+a przeskok nie nastąpił (" + t + "/2) — ponawiam po ponownym fokusie na zdjęciu");
         }
-        Log.warn("Po shift+a przeskok nie nastąpił — spróbuję strzałką w prawo");
+        Log.warn("Shift+a nie działa — spróbuję strzałką w prawo");
         if (!advanceToNext(name)) {
             throw new ActionFailedException(
                     "Zdjęcie [" + name + "] zostało pobrane, ale nie udało się go ani zarchiwizować, ani obejść. "
@@ -354,6 +449,7 @@ public final class AutomationRunner {
 
     /** Strzałka w prawo + oczekiwanie, aż nazwa pliku się zmieni. */
     private boolean advanceToNext(String fromName) {
+        refocusOnPhoto(); // nawigacja klawiaturą też wymaga fokusu na zdjęciu
         new Actions(driver).sendKeys(Keys.ARROW_RIGHT).perform();
         boolean ok = waitNameChange(fromName, Duration.ofSeconds(cfg.actionWaitSeconds()));
         if (!ok) {
